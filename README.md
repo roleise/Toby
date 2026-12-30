@@ -49,10 +49,15 @@ On 2,201 over-the-board classical games kept out of training, Toby 2 finds the m
 Unzip, then add `Toby/toby.exe` (Linux: `Toby/toby`) as a UCI engine. With Siby: Tools > Add an engine > Toby. Checksums:
 [toby_manifest.json](https://toby.tribychess.org/toby_manifest.json).
 
-## Running from source (other systems, such as macOS)
+**macOS (Apple Silicon, macOS 14 or later)**
 
-There is no official macOS package yet. Toby 2 Standard runs from this repository on any system with Python 3.11 (tested on Linux; on
-macOS it is unofficial). Accurate needs an NVIDIA graphics card and is not available on Macs.
+Download the portable ZIP or PKG installer from [Toby v2.2-macos.2](https://github.com/roleise/Toby/releases/tag/v2.2-macos.2).
+This port supports Standard and Accurate on Apple Metal. For build instructions and engine setup, see the
+[macOS guide](https://github.com/roleise/Toby/blob/v2.2-macos.2/macos/README.md).
+
+## Running from source
+
+The instructions below apply to Toby 2.0 on this branch. Standard runs with Python 3.11. Accurate on this branch requires an NVIDIA GPU.
 
 1. Clone this repository.
 2. Put the network `toby2_b.pt` (371 MB, too large for a GitHub repository) in `nets/`: download any 2.0 package from
