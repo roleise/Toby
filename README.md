@@ -64,9 +64,9 @@ played at 2400+ (Standard 68.0 %), and 70.2 % at 2600+ (Standard 69.4 %).
 Unzip, then add `Toby/toby.exe` (Linux: `Toby/toby`) as a UCI engine. With Siby: Tools > Add an engine > Toby. Checksums:
 [toby_manifest.json](https://toby.tribychess.org/toby_manifest.json).
 
-**macOS** (Apple Silicon, macOS 14 or newer): a port by Robert Leisenz, Standard and Accurate on Apple Metal. Installer, build and
-tests: [macos/](macos/README.md); ready-made packages: [his release](https://github.com/roleise/Toby/releases/tag/v2.0-macos.2) (the
-installer is not notarized by Apple). It was tested on Robert's Mac, not on ours.
+**macOS** (Apple Silicon, macOS 14 or newer): Robert Leisenz's port supports Standard and Accurate on Apple Metal.
+See the [macOS guide](macos/README.md) for builds and tests and the [macOS releases](https://github.com/roleise/Toby/releases)
+for the portable ZIP and installer. The installer is unsigned and not notarized by Apple.
 
 **In the browser**: a JavaScript port of Toby 2 Standard, used by the Lab of [yoshacademie.fr](https://yoshacademie.fr). Sources,
 network files and fidelity checks: [js/](js/README.md).
