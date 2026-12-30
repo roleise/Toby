@@ -45,7 +45,10 @@ sys.path.insert(0, str(HERE))
 from toby_rating_convert import from_fide, to_fide  # noqa: E402
 
 NAME = "Toby - The Oracle By Yosha"
-VERSION = "2.0"   # public name "Toby 2", version 2.0 (Yosha, 2026-11-22) = internal 2.2.2: 2.2.1 (Toby 2.2 without Toby 1.0 / Maia) + the E_A display lines (the version Siby reads in toby_manifest.json and in Toby/VERSION)
+VERSION = "2.2"   # 2.2 (Yosha, 2026-12-23) = 2.1 + the C7 per-move W/D/L correction (each evaluated move's W/D/L mapped to the network's Stockfish-informed one, every time control but Bullet; replaces the classical Y60 rule), Stockfish's three searches (values_v3) and Accurate's Leela search from 2400 only (2026-12-30). 2.1 (Yosha, 2026-12-18) = 2.0 + Time Control Bullet, Rating Source Lichess Bullet, option Temperature. 2.0: "Toby 2", version 2.0 (Yosha, 2026-11-22) = internal 2.2.2: 2.2.1 (Toby 2.2 without Toby 1.0 / Maia) + the E_A display lines (the version Siby reads in toby_manifest.json and in Toby/VERSION)
+
+if sys.platform == "darwin":
+    VERSION += "-macos.2"
 
 
 def detect_gui():
@@ -96,11 +99,14 @@ DEVICE = os.environ.get("TOBY_DEVICE", "auto")   # auto: Maia on the NVIDIA GPU 
 MIN_N = 8  # a move needs this many Leela visits for its value to be trusted without a complementary search
 LOG = os.environ.get("TOBY_LOG")
 
-SOURCES = ["FIDE", "Lichess Classical", "Lichess Rapid", "Lichess Blitz", "Chess.com Rapid", "Chess.com Blitz"]
-TIME_CONTROLS = ["Classical", "Rapid", "Blitz"]
+SOURCES = ["FIDE", "Lichess Classical", "Lichess Rapid", "Lichess Blitz", "Lichess Bullet", "Chess.com Rapid", "Chess.com Blitz"]
+TIME_CONTROLS = ["Classical", "Rapid", "Blitz", "Bullet"]
+# Bullet: Toby 2 gets the bullet cadence input (its training data held about 1 M Lichess bullet positions; no blunder penalty, no W/D/L
+# correction, Leela head off as in blitz). Toby 1.0 and the level head have no bullet tables and use their Blitz ones.
+# opts["tc"] is the time control the GUI set, opts["mode"] the one Toby 1.0's tables use (Blitz for Bullet).
 DISPLAYS = ["ChessBase", "Nibbler", "Standard", "Full"]
 DEFAULT_RATING = 2000   # used when neither White Rating nor Black Rating is set
-opts = {"white_rating": 0, "black_rating": 0, "source": "FIDE", "mode": "Classical", "display": DEFAULT_DISPLAY, "move_choice": "prediction",
+opts = {"white_rating": 0, "black_rating": 0, "source": "FIDE", "mode": "Classical", "tc": "Classical", "temperature": -1, "display": DEFAULT_DISPLAY, "move_choice": "prediction",
         "MultiPV": 500, "UCI_ShowWDL": True,
         "calculator": os.environ.get("TOBY_CALCULATOR", "Auto"), "sf_threads": int(os.environ.get("TOBY_SF_THREADS", "0")), "sf_nodes": 0,
         "maia_ft": os.environ.get("TOBY_MAIA_FT_ON", "1") == "1", "maia_threads": int(os.environ.get("TOBY_TORCH_THREADS", "0")),
@@ -275,6 +281,8 @@ def strength_E(rating, source):
         return float(rating)
     platform, cadence = source.lower().split()
     platform = "chesscom" if platform.startswith("chess.com") else "lichess"
+    if platform == "lichess" and cadence == "bullet":   # Lichess bullet: the blitz table, as in Toby 2's training data
+        cadence = "blitz"
     return float(to_fide(rating, platform, cadence))
 
 
@@ -1023,7 +1031,7 @@ class Lc0:
             for o, v in (("--threads", "1"), ("--minibatch-size", "1"), ("--max-prefetch", "0"), ("--nncache", "2000")):
                 if not has(o):
                     extra.append(f"{o}={v}")
-        if backend.startswith("cuda") and not has("--backend-opts"):
+        if backend.startswith(("cuda", "metal")) and not has("--backend-opts"):
             # GPU memory ~1.8 GB instead of ~4.2 GB, same speed; results differ only within lc0's run-to-run noise (2026-11-01 test);
             # light: the smallest batch buffers (one position per evaluation)
             extra.append(f"--backend-opts=max_batch={os.environ.get('TOBY_LC0_LIGHT_MAX_BATCH', '8') if light else '256'}")
@@ -1324,7 +1332,7 @@ def sf_nodes_auto(E):
 
 def sf_cache_key(b, nodes, threads, sf_name):
     """The position, the last 8 moves (repetitions), the node budget, the threads and the Stockfish version: what evaluate() answers for."""
-    return "|".join([b.fen(), " ".join(m.uci() for m in b.move_stack[-8:]), str(nodes), str(threads), sf_name, "v3"])   # v3: extension keys keep the moves' order (2026-11-12)
+    return "|".join([b.fen(), " ".join(m.uci() for m in b.move_stack[-8:]), str(nodes), str(threads), sf_name, "v4"])   # v3: extension keys keep the moves' order (2026-11-12); v4: the last completed depth is read (2026-12-29)
 
 
 class SFCache:
@@ -1387,7 +1395,7 @@ class SFCache:
         vals, meta = v
         top = sorted(vals, key=lambda u: -vals[u])[:8]
         meta = {"depth": meta.get("depth"), "nodes": meta.get("nodes"), "mate": {u: m for u, m in (meta.get("mate") or {}).items() if m is not None},
-                "pv": {u: " ".join(meta.get("pv", {}).get(u, u).split()[:8]) for u in top}}
+                "pv": {u: " ".join(meta.get("pv", {}).get(u, u).split()[:8]) for u in top}, **({"free": meta["free"]} if "free" in meta else {})}
         txt = self.json.dumps({"k": k, "v": vals, "m": meta}, separators=(",", ":")).replace('{"k":"', '{"k": "', 1).replace('","v":', '", "v":', 1)
         with self.lock:
             self.d[k] = txt
@@ -1441,16 +1449,18 @@ class StockfishCalc:
             self.eng.configure({"Threads": t, "Hash": 64 * t})
             self.threads = t
 
-    def evaluate(self, b, nodes, on_depth=None):
+    def evaluate(self, b, nodes, on_depth=None, fresh=False):
         """{uci: centipawns for the side to move (mates +-10000)} of every legal move, from the deepest iteration COMPLETED within the node budget
         (the training data are read the same way: nn/dataset.at_budget); None if stopped before the end. The details of the last call
         (depth, nodes, mate distances, principal variations) are in self.last. Answers are cached (SF_CACHE: the position, the last 8 moves,
         the node budget, the threads; also on disk with TOBY_SF_CACHE_FILE). on_depth(d, {uci: cp}): called during the search each time an
-        iteration of depth >= 8 has a value for every legal move (pass-1 streaming, Toby 2's speculative complements); the result is unchanged."""
+        iteration of depth >= 8 has a value for every legal move (pass-1 streaming, Toby 2's speculative complements); the result is unchanged.
+        An iteration is dated by the line that completed it: when the search stops in the middle of depth d + 1, Stockfish prints depth d again
+        with the final node count (just above the budget), which used to discard it (2026-12-29: Menchik-Graf 1937, 21.Rd7!!)."""
         import chess.engine
         self.configure()
         key = sf_cache_key(b, nodes, self.threads, self.eng.id.get("name", ""))
-        hit = SF_CACHE.get(key)
+        hit = None if fresh else SF_CACHE.get(key)   # fresh: really searched, for the hash it leaves (values_v3)
         if hit is not None:
             self.last = hit[1]
             return dict(hit[0])
@@ -1458,7 +1468,8 @@ class StockfishCalc:
         self.eng.configure({"Clear Hash": None})   # the answer depends on the position only, not on what this engine searched before (same values one by one, in a batch, in any order)
         per, nod, last, mates, pvs = {}, {}, {}, {}, {}
         fb = chess.Board(b.fen())   # the position alone (FEN), as the training data (nn/arbiter.py): no move history
-        with self.eng.analysis(fb, chess.engine.Limit(nodes=nodes), multipv=n) as an:
+        self._game = object()   # a new game (ucinewgame) for python-chess; values_v3's next searches keep it, and so the hash
+        with self.eng.analysis(fb, chess.engine.Limit(nodes=nodes), multipv=n, game=self._game) as an:
             for info in an:
                 if stop_flag.is_set():
                     an.stop()
@@ -1470,8 +1481,9 @@ class StockfishCalc:
                     last[u] = cp
                     d = info.get("depth", 0)
                     if d >= 8 and not info.get("lowerbound") and not info.get("upperbound"):   # checkpoints from depth 8 on, as nn/arbiter.py
-                        per.setdefault(d, {})[u] = cp
-                        nod[d] = max(nod.get(d, 0), info.get("nodes", 0))
+                        if u not in per.setdefault(d, {}):   # a line printed again does not date the iteration
+                            nod[d] = info.get("nodes", 0)
+                        per[d][u] = cp
                         mates.setdefault(d, {})[u] = sc.mate() if sc.is_mate() else None
                         pvs.setdefault(d, {})[u] = " ".join(m.uci() for m in info["pv"][:12])
                         if on_depth is not None and len(per[d]) == n:
@@ -1492,23 +1504,25 @@ class StockfishCalc:
         SF_CACHE.put(key, (dict(res), self.last))
         return dict(res)
 
-    def extend(self, b, moves, nodes, cancel=None):
+    def extend(self, b, moves, nodes, cancel=None, keep=None, key=None):
         """EXPERIMENTAL (V2): {uci: cp} of a search on the given moves only (MultiPV over them, hash cleared, final values), as
-        nn/sf_adaptive/pilot.search. Cached like evaluate (the moves, in their order, are part of the key)."""
+        nn/sf_adaptive/pilot.search. Cached like evaluate (the moves, in their order, are part of the key).
+        keep: the game of the previous search on this position, whose hash is kept (values_v3, with its own key: always searched)."""
         import chess.engine
         self.configure()
         # the moves IN THEIR ORDER are part of the key: Stockfish's MultiPV search over root moves depends on their order (2026-11-12: the same
         # three moves in another order gave up to 25 cp apart), and the data searched each candidate list in its own order (nn/sf_adaptive/extend.py)
-        key = sf_cache_key(b, f"ext{nodes}:{','.join(moves)}", self.threads, self.eng.id.get("name", ""))
-        hit = SF_CACHE.get(key)
+        key = key or sf_cache_key(b, f"ext{nodes}:{','.join(moves)}", self.threads, self.eng.id.get("name", ""))
+        hit = SF_CACHE.get(key) if keep is None else None
         if hit is not None:
             return dict(hit[0])
         if stop_flag.is_set():
             return None
-        self.eng.configure({"Clear Hash": None})
+        if keep is None:
+            self.eng.configure({"Clear Hash": None})
         mv = [chess.Move.from_uci(m) for m in moves]
         if cancel is None:
-            infos = self.eng.analyse(chess.Board(b.fen()), chess.engine.Limit(nodes=nodes), multipv=len(mv), root_moves=mv, game=object())   # FEN only, as the data
+            infos = self.eng.analyse(chess.Board(b.fen()), chess.engine.Limit(nodes=nodes), multipv=len(mv), root_moves=mv, game=keep or object())   # FEN only, as the data
         else:   # cancellable (Toby 2's speculative complements): the same search; analyse() is analysis() + wait() + multipv
             with self.eng.analysis(chess.Board(b.fen()), chess.engine.Limit(nodes=nodes), multipv=len(mv), root_moves=mv, game=object()) as an:
                 for _ in an:
@@ -1527,6 +1541,76 @@ class StockfishCalc:
             return None
         SF_CACHE.put(key, (dict(res), {}))
         return dict(res)
+
+    def values_v3(self, b, candidates, nodes, on_free=None, on_first=None):
+        """Toby 2's values since 2.2 ("Stockfish V3"), three searches of nodes = (every move, free, deepened) on one engine: every legal move; a
+        free search of the best 3 moves; a search of candidates(free moves) alone. -> (values after the first two, free moves, candidates, deepened
+        values) or None if stopped. The hash is cleared before the first search and KEPT until the last one: the answer still depends on the
+        position and the candidates only. The fifty-move counter is given as 0 under 40: it changes a short search a lot, the position hardly at
+        all. on_first(values) / on_free(values): called once the first search / the first two are done. Cached whole: a search with other candidates starts again from
+        the first one, so that its hash is the same."""
+        import chess.engine
+        self.configure()
+        fb = chess.Board(b.fen())   # the position alone (FEN), as V2
+        if fb.halfmove_clock < 40:
+            fb.halfmove_clock = 0
+        name, spec = self.eng.id.get("name", ""), "v3:" + "+".join(map(str, nodes))
+        k0 = sf_cache_key(fb, spec, self.threads, name)
+        hit, cands = SF_CACHE.get(k0), None
+        if hit is not None:
+            base, free = dict(hit[0]), list(hit[1]["free"])
+            cands = candidates(free)
+            h2 = SF_CACHE.get(sf_cache_key(fb, spec + ":" + ",".join(cands), self.threads, name)) if len(cands) >= 2 else ({}, {})
+            if h2 is not None:
+                for f in (on_first, on_free):
+                    if f is not None:
+                        f(dict(base))
+                return base, free, cands, dict(h2[0])
+        base = self.evaluate(fb, nodes[0], fresh=True)
+        if base is None:
+            return None
+        if on_first is not None:
+            on_first(dict(base))
+        free = self._free(fb, nodes[1], min(3, len(base))) if len(base) >= 2 else {}
+        if free is None:
+            return None
+        base.update({u: cp for u, cp in free.items() if u in base})
+        free = [u for u in free if u in base]
+        SF_CACHE.put(k0, (dict(base), {"free": free}))
+        if on_free is not None:
+            on_free(dict(base))
+        cands = candidates(free)
+        ext = {}
+        if len(cands) >= 2:
+            ext = self.extend(fb, cands, nodes[2], keep=self._game, key=sf_cache_key(fb, spec + ":" + ",".join(cands), self.threads, name))
+            if ext is None:
+                return None
+        return base, free, cands, ext
+
+    def _free(self, fb, nodes, k):
+        """{uci: cp} of the best k moves, best first, hash kept: the deepest iteration in which every line is exact (neither bound), as the
+        port's choisirIteration; None if stopped."""
+        import chess.engine
+        per = {}
+        with self.eng.analysis(fb, chess.engine.Limit(nodes=nodes), multipv=k, game=self._game) as an:
+            for info in an:
+                if stop_flag.is_set():
+                    an.stop()
+                    return None
+                if info.get("pv") and "score" in info and not info.get("lowerbound") and not info.get("upperbound"):
+                    sc = info["score"].pov(fb.turn)
+                    per.setdefault(info.get("depth", 0), {})[info.get("multipv", 1)] = (
+                        info["pv"][0].uci(), (10000 if sc.mate() > 0 else -10000) if sc.is_mate() else sc.score())
+        ranks = max((max(v) for v in per.values()), default=0)
+        for d in sorted(per, reverse=True):
+            if len(per[d]) == ranks and len({u for u, _ in per[d].values()}) == ranks:
+                return dict(per[d][i] for i in sorted(per[d]))
+        res = {}   # no complete iteration: the best of each rank, without duplicates
+        for d in sorted(per, reverse=True):
+            for i in sorted(per[d]):
+                if per[d][i][0] not in res and len(res) < ranks:
+                    res[per[d][i][0]] = per[d][i][1]
+        return res
 
     def quit(self):
         try:
@@ -1701,6 +1785,9 @@ except Exception:  # noqa: BLE001
 # V2 Stockfish values (sealed test v5, amendments 2-4): 150k nodes over every move, then 250k on the candidates (fine-tuned Maia's top 3 +
 # Stockfish's top 2). Used by Precision Accurate (network T10) and Hybrid (H8, with Leela's raw policy), Classical with the fine-tuned Maia.
 V2_BASE, V2_EXT = 150000, 250000
+# Toby 2's values since 2.2 (StockfishCalc.values_v3): every move, then a free search of the best 3, then those and the network's top 3. The same
+# 400k nodes as V2, but the hash is kept between the searches. None (TOBY2_VALUES=V2): V2, for checks.
+T2_NODES = None if os.environ.get("TOBY2_VALUES") == "V2" else (100000, 200000, 100000)
 _EXP_LC0_LOCK = threading.Lock()
 
 
@@ -2002,6 +2089,8 @@ MAX_ELO_GAP = 500   # largest Elo gap between the two players taken into account
 
 def venue():
     """'online' when the rating source is a platform (Lichess / Chess.com) in Rapid or Blitz, else 'otb' (over the board; also every Classical game: no online calibration)."""
+    if opts["tc"] == "Bullet":   # bullet: online only (every bullet game of the training data is a Lichess game)
+        return "online"
     return "online" if opts["source"] != "FIDE" and opts["mode"] != "Classical" else "otb"
 
 
@@ -2511,6 +2600,19 @@ def ends_in_draw(b, u):
         b.pop()
 
 
+BULLET_TEMPERATURE = 1.2   # bullet sample of 1,869 Lichess positions (Nov-Dec 2026): T 1.2 at the draw kept top-1, improved the log-likelihood in
+# both game halves and in four rating bands of five (+0.003 to +0.068; below 1200 -0.003, n.s.), and brought the drawn blunder rate closer to real play
+
+
+def play_temperature():
+    """Temperature of the drawn move (human mode only; the probabilities shown never change): option Temperature in hundredths,
+    -1 = by time control (1.2 in Bullet, 1.0 otherwise), 0 = the most likely move."""
+    t = opts.get("temperature", -1)
+    if t < 0:
+        return BULLET_TEMPERATURE if opts.get("tc") == "Bullet" else 1.0
+    return t / 100.0
+
+
 def pick_move(dist, b=None):
     """Most likely move by default; random draw from the probabilities only in the (hidden) human mode, meant for a future bot build.
     Draws (only when TOBY_DRAW_ES is set; off by default): a move that ends the game in a draw is worth exactly DRAW_ES to the side to move. When Toby's expected score for the side to
@@ -2519,10 +2621,11 @@ def pick_move(dist, b=None):
     human = opts["move_choice"] == "human"
 
     def choose(d):
-        if human:
+        if human and play_temperature() > 0:
             us = list(d)
             lam = play_lambda(PLAY_LOSS["E"]) if PLAY_LOSS.get("loss") else 0.0
-            ws = [d[u] * (math.exp(-lam * PLAY_LOSS["loss"].get(u, 0.0)) if lam else 1.0) for u in us]
+            T = play_temperature()
+            ws = [(d[u] ** (1.0 / T) if T != 1.0 else d[u]) * (math.exp(-lam * PLAY_LOSS["loss"].get(u, 0.0)) if lam else 1.0) for u in us]
             return random.choices(us, weights=ws)[0]
         return max(d, key=d.get)
     u = choose(dist)
@@ -2765,7 +2868,7 @@ def deepen(b, dist, t0):
 # Toby 2's W/D/L after the move, the default since 2.0.2 / Network = B's W/D/L head / Toby 1.0 / Mix), Deepening, the Human-mode blunder
 # check. No silent fallback: a missing or failed network is said, and Toby 1.0 answers.
 MOVE_NETWORKS = ["Toby 2", "Toby 1.0"]
-T2_DEVICES = ["Auto", "CPU", "GPU"]
+T2_DEVICES = ["Auto", "CPU"] + (["Metal"] if sys.platform == "darwin" else []) + ["GPU"]
 MOVE_EVALS = ["Toby 2", "Toby 1.0", "Off"]   # option Move Evaluations ("true" = Toby 2, "false" = Off: the check option of 2.0 / 2.0.1)
 POSITION_EVALS = ["Toby 2", "Network", "Toby 1.0", "Mix"]
 # "Move Evaluations = Toby 1.0" with "Position Evaluation = Network" gives exactly the 2.0.1 answer (W/D/L included).
@@ -2820,6 +2923,19 @@ def t2_config_dir():
     return Path(os.environ.get("TOBY2_CONFIG_DIR") or (T2_WEIGHTS.parent if T2_WEIGHTS is not None else HERE))
 
 
+def t2_lc0_gpu():
+    """Probe the real platform GPU; the unchanged lc0 self-check decides acceptance."""
+    if sys.platform == "darwin":
+        try:
+            import torch
+            if torch.backends.mps.is_available():
+                return True, "Apple Metal (Lc0 0.32.1)"
+        except Exception as exc:
+            return False, f"Metal probe failed: {exc}"
+        return False, "Apple Metal GPU unavailable"
+    return _T2MOD.gpu_for_lc0()
+
+
 def t2_accurate_offered():
     """The option Toby 2 Product lists Accurate only where it can run: its product file, an NVIDIA GPU answering nvidia-smi and a lc0
     file (the light package has no lc0). The full probe (sm_86, hashes, one lc0 start) runs when Accurate is chosen."""
@@ -2828,10 +2944,32 @@ def t2_accurate_offered():
         acc = cfgf.exists() and bool(json.loads(cfgf.read_text(encoding="utf-8")).get("head"))
     except Exception:  # noqa: BLE001
         acc = False
-    return acc and HAS_NVIDIA and bool(os.path.exists(LC0) or shutil.which(LC0))
+    return acc and bool(os.path.exists(LC0) or shutil.which(LC0)) and (t2_lc0_gpu()[0] if sys.platform == "darwin" else HAS_NVIDIA)
+
+
+def _t2_device_macos():
+    """Local macOS port: Auto prefers Metal; explicit CPU stays on the CPU."""
+    d = opts["t2_device"]
+    if d == "CPU":
+        return "cpu"
+    try:
+        import torch
+        if d in ("Auto", "Metal", "GPU") and sys.platform == "darwin" and torch.backends.mps.is_available():
+            return "mps"
+        if d in ("Auto", "GPU") and torch.cuda.is_available():
+            return "cuda"
+    except Exception:
+        pass
+    if d == "Metal":
+        raise RuntimeError("Metal was explicitly selected but PyTorch MPS is unavailable; choose CPU or Auto")
+    if d == "GPU":
+        out("info string Toby 2: no supported GPU answered, network on the processor")
+    return "cpu"
 
 
 def t2_device():
+    if sys.platform == "darwin":
+        return _t2_device_macos()
     d = opts["t2_device"]
     cfg = T2.get("cfg")
     if d == "Auto" and cfg is not None:   # the product file's device (Fast: the CPU; Accurate: the GPU)
@@ -2940,20 +3078,21 @@ def t2_on():
     return opts["move_network"] == "Toby 2" and _T2MOD is not None and T2_WEIGHTS is not None and T2_WEIGHTS.exists()
 
 
-def t2_head_wanted():
-    """The Leela head for this search: Accurate product only; classical by the product file (on), rapid / blitz by its rule (6.3 of the
-    sealed protocol: off = B-rb, on = H-rb); option Leela Head = On / Off forces it."""
+def t2_head_wanted(E):
+    """The Leela head for this search: Accurate product only; classical by the product file (on, for a mover rated head_rule.min_rating or
+    more, E = the rating on Toby's scale: below it, it adds nothing), rapid / blitz by its rule (6.3 of the sealed protocol: off = B-rb,
+    on = H-rb); option Leela Head = On / Off forces it."""
     cfg, net = T2.get("cfg"), T2.get("net")
     if cfg is None or not cfg.get("head") or net is None or net.head is None:
         return False
     if opts["t2_head"] != "Product":
         return opts["t2_head"] == "On"
     rule = cfg["head_rule"]["classical" if opts["mode"] == "Classical" else "rapid_blitz"]
-    return rule == "on"
+    return rule == "on" and E >= cfg["head_rule"].get("min_rating", 0)
 
 
-T2_LC0_START_S = float(os.environ.get("TOBY2_LC0_START_TIMEOUT", "10"))    # lc0 start + network load, at most (then: said, head off)
-T2_LC0_SEARCH_S = float(os.environ.get("TOBY2_LC0_SEARCH_TIMEOUT", "20"))  # one 1,024-node search, at most (~0.3 s on an A40)
+T2_LC0_START_S = float(os.environ.get("TOBY2_LC0_START_TIMEOUT", "30" if sys.platform == "darwin" else "10"))    # lc0 start + network load, at most (then: said, head off)
+T2_LC0_SEARCH_S = float(os.environ.get("TOBY2_LC0_SEARCH_TIMEOUT", "30" if sys.platform == "darwin" else "20"))  # one 1,024-node search, at most (~0.3 s on an A40)
 T2_LEELA_LOCK = threading.Lock()
 
 
@@ -2969,7 +3108,7 @@ def t2_leela():
         lz = T2["cfg"]["leela"]
         t0 = time.time()
         try:
-            ok, gpu = _T2MOD.gpu_for_lc0()
+            ok, gpu = t2_lc0_gpu()
             if not ok:
                 raise RuntimeError(gpu)
             exe = shutil.which(LC0) or LC0
@@ -3033,7 +3172,7 @@ def t2_to_standard(cp):
     return cfg
 
 
-T2_PROBE_WAIT_S = float(os.environ.get("TOBY2_PROBE_WAIT", "12"))   # a first Accurate search waits at most this for the probe
+T2_PROBE_WAIT_S = float(os.environ.get("TOBY2_PROBE_WAIT", "60" if sys.platform == "darwin" else "12"))   # a first Accurate search waits at most this for the probe
 
 
 def t2_probe_settle():
@@ -3098,13 +3237,13 @@ def t2_searcher():
     if T2["search"] is None:
         if T2["eng"] is None and os.path.exists(SF_PATH):
             T2["eng"] = StockfishCalc(fixed_threads=T2_SF_THREADS)   # 1 thread, Hash 64 MB cleared before every search: the training values' settings
-        if T2.get("spec3") is None and t2_spec3_wanted() and os.path.exists(SF_PATH):
+        if T2_NODES is None and T2.get("spec3") is None and t2_spec3_wanted() and os.path.exists(SF_PATH):
             try:   # a third single-thread Stockfish: speculative complements on B's top 3 + pass 1's provisional top 2 (output-identical)
                 T2["spec3"] = StockfishCalc(fixed_threads=1)
             except Exception:  # noqa: BLE001
                 T2["spec3"] = None
-        T2["search"] = _T2MOD.Toby2Search(T2["net"], T2["eng"], spec_engine(), V2_BASE, V2_EXT, maia_top3=t2_maia_top3, spec_lock=_SPEC["busy"],
-                                          cand_pass=(T2.get("cfg") or {}).get("candidate_pass", "masked"), spec3=T2.get("spec3"))
+        T2["search"] = _T2MOD.Toby2Search(T2["net"], T2["eng"], spec_engine() if T2_NODES is None else None, V2_BASE, V2_EXT, maia_top3=t2_maia_top3, spec_lock=_SPEC["busy"],
+                                          cand_pass=(T2.get("cfg") or {}).get("candidate_pass", "masked"), spec3=T2.get("spec3"), v3=T2_NODES)
     return T2["search"]
 
 
@@ -3121,7 +3260,7 @@ def t2_side(net, child=False):
         clk, clko = clko, clk
     base = float(opts["t2_base"]) if opts["t2_base"] else None
     inc = float(opts["t2_inc"]) if opts["t2_inc"] >= 0 else (T2_GO_INC[0] if CLOCK is not None else None)
-    return net.side_inputs(base, inc, clk, clko, _T2MOD.TIME_CONTROL_CADENCE[opts["mode"]], venue())
+    return net.side_inputs(base, inc, clk, clko, _T2MOD.TIME_CONTROL_CADENCE[opts["tc"]], venue())
 
 
 def t2_queue_body(c):
@@ -3201,7 +3340,7 @@ def _search_t2(b, E, opp, t0, emit_, movetime):
         out(f"info string Toby 2 unavailable ({T2['error']}): {T1_ANSWERS}")
         return None
     Eo = opp[0] if opp else E
-    mode = opts["mode"]
+    mode = opts["tc"]
     side = t2_side(net)
     values = movetime is None or movetime >= T2_VALUES_BELOW
     src = opts["t2_candidates"]
@@ -3215,7 +3354,7 @@ def _search_t2(b, E, opp, t0, emit_, movetime):
         out("info string Toby 2: Stockfish not found, network alone (value inputs masked)")
         values = False
     _T2MOD._E_box = (E, Eo)
-    want_head = t2_head_wanted()
+    want_head = t2_head_wanted(E)
     pending = T2.get("probe") is not None and T2["probe"].is_alive()
     leela = None if pending else (t2_leela() if want_head else None)
     why = "the GPU / lc0 probe is still running" if pending else T2["leela_error"]
@@ -3249,6 +3388,13 @@ T2_PROVISIONAL = not TOBY1_SHIPPED and os.environ.get("TOBY2_PROVISIONAL", "1") 
 # Stockfish W/D/L built from that move's root value (form "sf_blend_gap", the rule: with the two ratings; "sf_blend", the earlier Y60:
 # without); a cadence group that is not in the field = no correction (rapid / blitz). Absent field: the engine is 2.2.1 without it.
 Y60_FORMS = ("sf_blend_gap", "sf_blend")
+# C7 (toby-dev nn/reports/toby2_child_wdl_calibration.md section 8): "wdl_correction": {"all": {"form": "c7", ...}} replaces
+# the Y60 rule. Each evaluated child's masked W/D/L is mapped to the network's Stockfish-informed one: u = log q (the child mover's view),
+# phi = [1, u_W - u_L, u_D, x, x^2, e, e^2], x = logit(ES(child mover's Elo, -v_m)) clipped to [0.001, 0.999], e = (E_child - 2000) / 400;
+# z_W = u_W + a_W.phi, z_D = u_D + a_D.phi, z_L = u_L, softmax; a = the shared block + the block of the group (cadence x venue). Bullet
+# (not fitted): no correction. The position stays the p-weighted mean of the (corrected) children.
+C7_GROUPS = ("classical OTB", "rapid OTB", "blitz OTB", "rapid online", "blitz online")
+C7_NPHI = 7
 Y60_RAW = {}   # this search's children: {uci: (raw (W, D, L), root value or None, E_child, E_opp)} for deepen (the deepened moves' half-scale view)
 
 
@@ -3256,6 +3402,15 @@ def y60_check(cfg):
     """Raises on a malformed wdl_correction field (wdl_y.check_rule: any other form or key set is refused, never a silent guess)."""
     f = (cfg or {}).get("wdl_correction")
     if f is None:
+        return
+    if isinstance(f, dict) and "all" in f:   # C7: the only group, one form
+        rule = f["all"]
+        if set(f) != {"all"} or not isinstance(rule, dict) or rule.get("form") != "c7":
+            raise ValueError("wdl_correction.all: only {'all': {'form': 'c7', ...}} is allowed")
+        if set(rule) != {"form", "deepened_scale", "groups", "phi", "params"}:
+            raise ValueError(f"wdl_correction.all: keys {sorted(rule)}")
+        if list(rule["groups"]) != list(C7_GROUPS) or len(rule["params"]) != 2 * C7_NPHI * (1 + len(C7_GROUPS)):
+            raise ValueError("wdl_correction.all: groups or number of parameters differ from C7's")
         return
     if not isinstance(f, dict) or not set(f) <= {"classical", "rapid_blitz"}:
         raise ValueError(f"wdl_correction: unknown groups {sorted(f) if isinstance(f, dict) else f}")
@@ -3272,7 +3427,50 @@ def y60_spec():
     f = (T2.get("cfg") or {}).get("wdl_correction")
     if not f or _T2MOD is None:
         return None
-    return f.get(_T2MOD.PENALTY_GROUP.get(_T2MOD.TIME_CONTROL_CADENCE[opts["mode"]], ""))
+    if "all" in f:   # C7: every cadence but Bullet (not fitted)
+        return f["all"] if c7_group() is not None else None
+    return f.get(_T2MOD.PENALTY_GROUP.get(_T2MOD.TIME_CONTROL_CADENCE[opts["tc"]], ""))
+
+
+def c7_group():
+    """C7's group index of the current time control and venue, or None (Bullet)."""
+    cad = _T2MOD.TIME_CONTROL_CADENCE[opts["tc"]]
+    if cad == "classical":
+        return 0
+    if cad not in ("rapid", "blitz"):
+        return None
+    return (1 if cad == "rapid" else 2) if venue() == "otb" else (3 if cad == "rapid" else 4)
+
+
+def c7_correct(c, v_m, E_child, rule, scale=1.0):
+    """C7: c = (W, D, L) of the root mover (the child's raw masked W/D/L, flipped), v_m = the move's root Stockfish value (cp, mover's
+    view), E_child = the child mover's Elo (the root's Eo). scale < 1 (a deepened move's view): log-linear blend raw -> corrected."""
+    g = c7_group()
+    W, D, L = (float(x) for x in c)
+    q = (max(L, 1e-6), max(D, 1e-6), max(W, 1e-6))   # the child mover's (W, D, L)
+    u = [math.log(min(x, 1.0)) for x in q]
+    e_ = min(max(_T2MOD.expected_score(E_child, -v_m) / 100.0, 0.001), 0.999)
+    x = math.log(e_ / (1.0 - e_))
+    e = (E_child - 2000.0) / 400.0
+    phi = (1.0, u[0] - u[2], u[1], x, x * x, e, e * e)
+    P, F = rule["params"], C7_NPHI
+    n = F * (1 + len(C7_GROUPS))
+    z = list(u)
+    for k in (0, 1):
+        a = P[k * n:(k + 1) * n]
+        z[k] += sum(phi[j] * (float(a[j]) + float(a[F * (1 + g) + j])) for j in range(F))
+    m = max(z)
+    ex = [math.exp(t - m) for t in z]
+    t = sum(ex)
+    cw, cd, cl = (y / t for y in ex)   # the child mover's corrected (W, D, L)
+    corr = (cl, cd, cw)   # back to the root mover's view
+    if scale >= 1.0:
+        return list(corr)
+    lg = [(1.0 - scale) * math.log(max(a_, 1e-9)) + scale * math.log(max(b_, 1e-9)) for a_, b_ in zip((W, D, L), corr)]
+    m = max(lg)
+    ex = [math.exp(t_ - m) for t_ in lg]
+    t = sum(ex)
+    return [y / t for y in ex]
 
 
 def y60_share(v_m, E_child, E_opp, rule):
@@ -3288,6 +3486,8 @@ def y60_share(v_m, E_child, E_opp, rule):
 def y60_correct(c, v_m, E_child, E_opp, rule, scale=1.0):
     """wdl_y.correct: c = (W, D, L) of the root mover, v_m = the move's root Stockfish value (cp, mover's view), E_child = the child mover's
     Elo (the root's Eo), E_opp = the root mover's Elo (E); scale = 1, or rule["deepened_scale"] for a deepened move's view."""
+    if rule.get("form") == "c7":
+        return c7_correct(c, v_m, E_child, rule, scale)
     W, D, L = (float(x) for x in c)
     s = y60_share(v_m, E_child, E_opp, rule)
     d = min(D, 2.0 * min(s, 1.0 - s))
@@ -3572,7 +3772,9 @@ def _search_t2_answer(S, b, E, Eo, opp, side, src, values, leela, want_head, why
     cfg = T2.get("cfg")
     if cfg and cfg.get("blunder_penalty") and r.get("values"):   # product-file field (toby2_blunder_fix.md); absent: nothing changes
         cad = _T2MOD.TIME_CONTROL_CADENCE[mode]
-        r["logp"], beta = _T2MOD.blunder_penalty(r["logp"], r["legal"], r["values"], E, cad, cfg["blunder_penalty"])
+        # the penalty is fitted per product: without the Leela head, Accurate is Standard, penalty included (blunder_penalty_head_off)
+        spec = cfg["blunder_penalty"] if r["path"].get("head") == "on" else cfg.get("blunder_penalty_head_off", cfg["blunder_penalty"])
+        r["logp"], beta = _T2MOD.blunder_penalty(r["logp"], r["legal"], r["values"], E, cad, spec)
         r["path"]["blunder_penalty"] = f"beta {beta:.4f}" if beta > 0 else "off for this cadence / rating"
     if T2_SF_THREADS != 1:
         r["path"]["sf_threads"] = f"{T2_SF_THREADS} (NOT the values recipe: development only)"
@@ -3739,7 +3941,7 @@ def _search(movetime, infinite=False, bd=None, nested=False):
         t2_say_nn_missing()
     if t2_on() and not stop_flag.is_set():   # Toby 2: network B + Toby 1.0's Stockfish recipe (Toby 1.0 answers only if it fails, and says so)
         E, opp = side_ratings(b)
-        out(f"info string Toby 2: rating {own_rating(b)} ({opts['source']}) -> strength {strength_text(E)}; time control {opts['mode']}; "
+        out(f"info string Toby 2: rating {own_rating(b)} ({opts['source']}) -> strength {strength_text(E)}; time control {opts['tc']}; "
             f"candidates {opts['t2_candidates']}" + (f"; opponent strength {strength_text(opp[0])}" if opp else "; opponent: same rating") + versions_text())
         EV_LAST.clear(); PLAY_LOSS.clear(); ROOT_LAST.clear(); LISTED.clear(); T2_SHOWN.clear()
         EVAL_K[0] = SF_EVAL_MOVES
@@ -3771,7 +3973,7 @@ def _search(movetime, infinite=False, bd=None, nested=False):
     x, lam, gam = rule_params(E)
     emit_ = lambda *a, **k: emit(*a, bd=b, **k)   # the board of THIS search (the global one may already hold the next position)
     opp_txt = f"; opponent strength {strength_text(opp[0])} (Maia input {opp[1]})" if opp else "; opponent: same rating"
-    out(f"info string Toby: rating {own_rating(b)} ({opts['source']}) -> strength {strength_text(E)}; time control {opts['mode']}; precision {'Fast' if (opts.get('hybrid') or opts['calculator'] == 'Stockfish') else 'Accurate' if opts['calculator'] == 'Auto' else 'forced'}{' (hybrid)' if hybrid_on() else ''} (calculator {calculator()}); "
+    out(f"info string Toby: rating {own_rating(b)} ({opts['source']}) -> strength {strength_text(E)}; time control {opts['tc']}{' (Toby 1.0: its Blitz tables)' if opts['tc'] == 'Bullet' else ''}; precision {'Fast' if (opts.get('hybrid') or opts['calculator'] == 'Stockfish') else 'Accurate' if opts['calculator'] == 'Auto' else 'forced'}{' (hybrid)' if hybrid_on() else ''} (calculator {calculator()}); "
         f"Maia input rating {x}" + (" (fine-tuned Maia)" if ft_on() else "") + "; " + (("move model: history network" if hist_on() else "move model: neural corrector") if (network_on() or hist_on()) else f"severity lambda = {lam:.2f}, bonus gamma = {gam:.2f}") + opp_txt + versions_text())
     sf_mode = calculator() == "Stockfish" and CORRECTOR_SF is not None
     hmode = hist_on() and not sf_mode
@@ -4575,6 +4777,7 @@ def uci_options():
         out(f"option name Human Blunder Check type check default {'true' if opts['t2_blunder_check'] else 'false'}")
         out(f"option name Base Time type spin default {opts['t2_base']} min 0 max 36000")
         out(f"option name Increment type spin default {opts['t2_inc']} min -1 max 600")
+    out(f"option name Temperature type spin default {opts['temperature']} min -1 max 300")
     # the "Mode" option (Prediction | Human) is deliberately not advertised: it only matters for a bot build
 
 
@@ -4620,7 +4823,8 @@ def set_option(t):
     elif nm == "Rating Source" and val in SOURCES:
         opts["source"] = val
     elif nm == "Time Control" and val in TIME_CONTROLS:
-        opts["mode"] = val   # lc0 starts at the first search that needs it (start_leela_for_search)
+        opts["tc"] = val
+        opts["mode"] = "Blitz" if val == "Bullet" else val   # lc0 starts at the first search that needs it (start_leela_for_search)
     elif nm == "Mode":
         opts["move_choice"] = "human" if val.lower().startswith("human") else "prediction"
     elif nm == "Move Model" and val in MOVE_MODELS:
@@ -4703,6 +4907,8 @@ def set_option(t):
         opts["t2_base"] = max(0, int(float(val)))
     elif nm == "Increment":
         opts["t2_inc"] = max(-1, int(float(val)))
+    elif nm == "Temperature":
+        opts["temperature"] = max(-1, min(300, int(float(val))))
 
 
 def main():

@@ -37,3 +37,21 @@ These terms apply to Toby's own code and files (copyright © 2026 Yosha Iglesias
    trademarks or service marks, except as required to give the attribution of point 1.
 
 This note is not legal advice.
+
+
+## macOS port
+
+The macOS port in `macos/` (Apple Metal support, Accurate on Apple Metal, packaging and installer) was contributed by Robert Leisenz,
+under AGPL-3.0. See macos/docs/CHANGES.md.
+
+## JavaScript port
+
+The browser port in `js/` (Toby 2 Standard, written for the Lab of yoshacademie.fr) is part of Toby, under AGPL-3.0. It is not
+shipped with its dependencies, which keep their own licences: chessops (GPL-3.0), onnxruntime-web / onnxruntime-node (MIT) and the
+Stockfish WebAssembly build it is used with (GPL-3.0). See js/README.md.
+
+## Lichess extension
+
+The browser extension in `extension/` (Toby for Lichess) is part of Toby, under AGPL-3.0. The built extension contains Stockfish 19 lite
+(npm package `stockfish`, GPL-3.0), onnxruntime-web (MIT) and chessops (GPL-3.0-or-later), and Lichess's chess font (by the pgn4web
+authors, GPLv2+). See extension/README.md.
