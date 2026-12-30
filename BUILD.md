@@ -24,7 +24,7 @@ except two:
 |---|---|
 | `toby2_b.pt` (network B) | `3219cfc6f01bcd218441f67466475f27b05174fd462c40c8a4053d9753a1b281` |
 | `toby2_standard.json` | `ebad25e6232e19c02bd0372145f78d6cef018dfd8253ef14dd32186489a2b4ac` |
-| `toby2_accurate.json` (full packages) | `cd687ceb12af7f472d91578cab666f1f3186c2cea6092de898c282084bf8f0be` |
+| `toby2_accurate.json` (full packages) | `8a714b285ac4c3c9595c4c1cdbedb66e1c9bdde3f4e1529973387b4d8177dd8e` |
 | `toby2_lhead.pt` (full packages) | `d0c278bba6b87369f79e1cd8d89ba11227fdfd173734aeba52f001d2e78497da` |
 | `toby2_level.pt` | `6e83ce50c7d688847f5ad8be5c855c2638b6b678004b617ec70e8a639bb7f6ce` |
 | `toby2_level_cal.json` | `1a104601c5b093ec021d3eb63c057d1206c8f36fc7f1e040765ef56f2efd1e22` |
