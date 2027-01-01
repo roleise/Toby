@@ -4,9 +4,11 @@
 // through a game is instant in both directions.
 import { parseUci } from 'chessops/util';
 import { makeSan } from 'chessops/san';
-import { historique, moyenneEnfants, approfondir } from './toby.mjs';
+import { historique, moyenneEnfants, approfondir, PENDULE } from './toby.mjs';
 import { versFide, lieuDe } from './elo.mjs';
-import { playersFor } from './players.mjs';
+import { playersFor, clocksFor } from './players.mjs';
+import { createPlayers } from './history.mjs';
+import { createEvent } from './event.mjs';
 
 const api = globalThis.browser || globalThis.chrome;
 const AHEAD = 2;       // positions of the line analysed in advance, the next one included
@@ -18,7 +20,7 @@ const $ = s => document.querySelector(s);
 const el = { on: $('#on'), es: $('.es'), prog: $('.head .prog span'), elos: $('.elos'), gear: $('.gear'), settings: $('.settings'), body: $('.body'),
   msg: $('.msg'), scroll: $('.scroll'), tbody: $('tbody') };
 
-let settings = { on: true, mode: 'game', elo: 2000, tc: 'auto', lines: 3, bar: true, ahead: true, deep: true };
+let settings = { on: true, mode: 'game', elo: 2000, tc: 'auto', lines: 3, bar: true, ahead: true, deep: true, players: true };
 let state = null, engines = null, loading = null, runId = 0, busy = false, again = false;
 const inFlight = new Map();   // full analyses sent to the worker and not finished: job -> { key, s, prov, adopted }
 let product = null;   // toby2_standard.json (its wdl_correction is needed by Deepening)
@@ -50,11 +52,40 @@ function showSettings() {
   $('#bar').checked = !!settings.bar;
   $('#ahead').checked = !!settings.ahead;
   $('#deep').checked = !!settings.deep;
+  $('#players').checked = !!settings.players;
+  $('.plnote').textContent = !settings.players ? '' : usePlayers() ? playersNote() : 'not used with a fixed Elo';
+  showAllPlayers();
 }
 el.on.onchange = () => change('on', el.on.checked);
 $('#bar').onchange = e => change('bar', e.target.checked);
 $('#ahead').onchange = e => change('ahead', e.target.checked);
 $('#deep').onchange = e => change('deep', e.target.checked);
+$('#players').onchange = e => change('players', e.target.checked);
+// player history (history.mjs): only when predicting this game, not with a fixed Elo; nothing is downloaded while it is not used
+const usePlayers = () => settings.players && settings.mode !== 'fixed';
+const asked = new Map();   // questions to the extension's page: q -> { ok, ko, m }
+const lichess = new Map();   // requests to Lichess, made by the page: q -> { ok, ko }
+let askSeq = 0, allPlayers = null;
+const lookPlayers = createPlayers((name, id) => new Promise((ok, ko) => { const m = { type: 'player', q: ++askSeq, name, id: id || null }; asked.set(m.q, { ok, ko, m }); if (hostKnown) toHost(m); }), () => refresh(),
+  createEvent(path => new Promise((ok, ko) => { const q = ++askSeq; lichess.set(q, { ok, ko }); post({ toby: 'lichess', q, path }); setTimeout(() => { if (lichess.delete(q)) ko(new Error('no answer')); }, 20000); })));
+function showAllPlayers() {
+  const n = $('.plall'), a = allPlayers || { state: 'none' }, link = (act, t) => `<button type="button" class="link" data-a="${act}">${t}</button>`;
+  n.hidden = !settings.players || !allPlayers;
+  n.innerHTML = a.state === 'loading' ? `All players: ${Math.round(100 * a.got / a.total)} % · ${link('remove', 'stop')}`
+    : a.state === 'ready' ? `All players are on this computer (games up to ${esc(a.version)}) · ${link('remove', 'remove')}`
+    : a.state === 'update' ? `Newer games are available · ${link('all', 'update (467 MB)')} · ${link('remove', 'remove')}`
+    : a.state === 'error' ? `All players: ${esc(a.message)} · ${link('all', 'go on')} · ${link('remove', 'remove')}`
+    : link('all', 'Download all players (467 MB)') + ', so that they load instantly';
+}
+$('.plall').onclick = e => { const b = e.target.closest('[data-a]'); if (b) toHost({ type: 'players', do: b.dataset.a }); };
+let lastPlayers = null;
+function playersNote() {
+  const h = lastPlayers;
+  if (!h || !(h.white || h.black)) return 'no player names here';
+  if (!h.date) return 'no date for this game';
+  const one = p => (!p ? 'no name' : `${p.name}: ` + (p.state === 'ready' ? `${p.h.games} games` + (p.h.event ? ` (${p.h.event} in this event)` : '') : p.state === 'loading' ? 'loading…' : p.state === 'unknown' ? 'not found' : 'not available'));
+  return one(h.white) + ' · ' + one(h.black);
+}
 for (const seg of document.querySelectorAll('.seg')) seg.onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = seg.dataset.set;
@@ -85,6 +116,7 @@ window.addEventListener('message', e => {
   if (d.toby === 'theme') applyTheme(d.theme);
   else if (d.toby === 'state') { state = d.state; refresh(); }
   else if (d.toby === 'playBest') playBest();
+  else if (d.toby === 'lichess') { const a = lichess.get(d.q); if (a) { lichess.delete(d.q); if (typeof d.text === 'string') a.ok(d.text); else a.ko(new Error(d.error || 'no answer')); } }
 });
 // Ctrl+Space also works while the focus is in the panel
 window.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space' && !e.repeat) { e.preventDefault(); playBest(); } });
@@ -158,6 +190,8 @@ async function connect() {
 function fromHost(m) {
   if (m.type === 'status') {
     hostKnown = true; hostCached = m.cached;
+    for (const a of asked.values()) toHost(a.m);   // (asked before the page was open, or lost with it)
+    toHost({ type: 'players', do: 'open' });
     if (m.state === 'ready') ready(m.info);
     else { loading = m.state === 'loading' ? true : null; if (loading) showLoading(false); refresh(); }
   }
@@ -167,6 +201,8 @@ function fromHost(m) {
     engines = null; loading = null;
     if (settings.on) message(`<b>Toby could not start.</b> ${esc(m.message)}`, { label: 'Try again', onClick: () => load(!hostCached) });
   }
+  else if (m.type === 'player') { const a = asked.get(m.q); asked.delete(m.q); if (a) m.error ? a.ko(new Error(m.error)) : a.ok(m.player); }
+  else if (m.type === 'players') { allPlayers = m; showAllPlayers(); }
   else if (m.type === 'restarting') { engines = null; loading = true; runId++; showLoading(false); }
   else if (m.job && jobs.has(m.job)) jobs.get(m.job)(m);
 }
@@ -289,8 +325,15 @@ function context(st, moves) {
   const pl = playersFor(st, settings, white, versFide, lieuDe);
   const s = { pos, white, rootFen: st.rootFen, moves, ...pl };
   s.key = [st.rootFen, moves.join(' '), s.E, s.Eo, s.cadence, s.venue].join('|');
+  // (a time control chosen by hand, other than the game's: its clocks would mean something else)
+  s.clock = s.cadence === s.detected && PENDULE.wdl[s.cadence] ? clocksFor(st, moves, white) : null;
+  if (s.clock) { s.key += '|' + Object.values(s.clock).join(' '); s.note += `. Clocks: White ${mmss(white ? s.clock.clk : s.clock.clko)}, Black ${mmss(white ? s.clock.clko : s.clock.clk)}`; }
+  const h = usePlayers() ? lookPlayers(st, pos, s.cadence, moves) : null;
+  if (usePlayers()) lastPlayers = h;
+  if (h && h.counts) { s.counts = h.counts; s.key += '|' + JSON.stringify(h.counts); }
   return s;
 }
+const mmss = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
 function showElos(s) {
   const d = s ? { cadence: s.detected, from: s.tcFrom } : null;
   if (JSON.stringify(d) !== JSON.stringify(detected)) { detected = d; showSettings(); }
@@ -302,10 +345,10 @@ const remember = (key, v) => { memo.delete(key); memo.set(key, v); if (memo.size
 
 // ------------------------------------------------------------------------------------------------- the analysis
 function refresh() {
-  showSettings();
   runId++;
   let curKey = null;
   try { if (state) curKey = context(state, state.moves).key; } catch (e) { }
+  showSettings();
   // The analyses under way: the one of the position now on the board (analysed in advance while stepping forward) goes on and is
   // shown; the others stop at once, so that the new position does not wait for them.
   for (const [job, f] of inFlight) {
@@ -360,7 +403,7 @@ function full(s, id, show) {
         ok(!m.aborted);
       }
     });
-    toHost({ type: 'full', job, rootFen: s.rootFen, moves: s.moves, E: s.E, Eo: s.Eo, cadence: s.cadence, venue: s.venue });
+    toHost({ type: 'full', job, rootFen: s.rootFen, moves: s.moves, E: s.E, Eo: s.Eo, cadence: s.cadence, venue: s.venue, counts: s.counts || null, clock: s.clock || null });
   });
 }
 
@@ -373,6 +416,7 @@ async function deepen(st, s, id) {
   const ev = { a, liste: a.list || [], enfants: a.children, bruts: a.bruts };
   let n = 0;
   const r = await approfondir({ config: product }, null, s.rootFen, s.moves, s.E, s.Eo, s.cadence, s.venue, ev, {
+    horloge: s.clock || null,
     arret: () => id !== runId,
     ligneSuivante: async u => {
       let c;

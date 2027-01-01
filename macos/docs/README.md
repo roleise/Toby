@@ -1,7 +1,7 @@
-# Toby 2.2 for macOS — Standard and Accurate on Apple Metal
+# Toby 2.3 for macOS — Standard and Accurate on Apple Metal
 
-Apple Silicon port of **Toby - The Oracle By Yosha** (version `2.2-macos.2`), by Robert Leisenz.
-Upstream baseline: `c3d2336b71eefb28a9cc3cb60aa4dcce0b5c775c`.
+Apple Silicon port of **Toby - The Oracle By Yosha** (version `2.3-macos.2`), by Robert Leisenz.
+Upstream baseline: `59a069aa00f746fec18f80a26af9df9d34526084`.
 Toby and these local modifications retain the **AGPL-3.0** license. See the original `LICENSE` and `NOTICE.md`.
 
 The installer places the complete UCI engine in `/Applications/Toby Chess`.
@@ -34,6 +34,6 @@ Documentation in an installed package is under `docs/`; in this repository it is
 This build does not automatically alter any chess application's settings. Add the executable in each GUI.
 Keep the full package together if using the portable ZIP. Runtime assets are resolved relative to the executable.
 
-**Original Accurate architecture:** Stockfish supplies candidate move evaluations; Lc0's 1,024-node BT3 search supplies additional inputs to the Accurate head. Both engines were already part of upstream Accurate. The macOS port replaces the NVIDIA/CUDA execution path with Apple Metal; it does not introduce Lc0 as a replacement for Stockfish.
+**Accurate on Metal:** Stockfish V3 supplies candidate move evaluations. When the Accurate head is enabled, Lc0's 1,024-node BT3 search supplies additional inputs.
 
 Build from this checkout with `bash macos/build.sh`. Every missing tool/package or network download needs its own explicit terminal confirmation; default is No. No Homebrew or Python is required before this bootstrap. See BUILD.md for Apple installer interaction and noninteractive behavior.
