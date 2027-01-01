@@ -4,6 +4,7 @@ Apple Silicon port of **Toby - The Oracle By Yosha** (version `2.3-macos.2`), by
 Upstream baseline: `59a069aa00f746fec18f80a26af9df9d34526084`.
 Toby and these local modifications retain the **AGPL-3.0** license. See the original `LICENSE` and `NOTICE.md`.
 
+Download the portable ZIP or PKG from [Toby v2.3-macos.2](https://github.com/roleise/Toby/releases/tag/v2.3-macos.2).
 The installer places the complete UCI engine in `/Applications/Toby Chess`.
 Python, PyTorch, Stockfish 19, Lc0 0.32.1 and the required network files are included.
 It requires Apple Silicon and macOS 14 or newer; actual runtime tests were performed on macOS 27.3.

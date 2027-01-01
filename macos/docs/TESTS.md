@@ -1,6 +1,6 @@
 # Toby 2.3 macOS validation
 
-The local macOS build uses upstream tag `v2.3` at `59a069aa00f746fec18f80a26af9df9d34526084`. The test host is an Apple Silicon Mac running macOS 27.3. The runtime includes PyTorch 2.7.1, Stockfish 19 and Lc0 0.32.1 with Metal.
+The macOS build uses upstream tag `v2.3` at `59a069aa00f746fec18f80a26af9df9d34526084`. The test host is an Apple Silicon Mac running macOS 27.3. The runtime includes PyTorch 2.7.1, Stockfish 19 and Lc0 0.32.1 with Metal.
 
 ## Accurate and Standard
 

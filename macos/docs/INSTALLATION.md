@@ -22,7 +22,7 @@ For realistic play rather than selecting the most likely move, use `toby-human` 
 For a conventional UCI GUI use `Display = Standard`. Nibbler has its own starter and display.
 Toby's probabilities and W/D/L are human-model evaluations: do not interpret a GUI's centipawn-style rendering as a Stockfish strength guarantee. GUI support for Toby's extended statistics varies.
 
-Accurate's initial network load plus three reference searches took about 18 seconds in the local 2.3 build on the tested Mac. Set the GUI's startup/readiness timeout to at least 60 seconds where that option exists. If a GUI enforces a shorter timeout, first test Standard and consult that GUI's engine settings; the engine's own readyok is not immediate in Accurate.
+Accurate's initial network load plus three reference searches took about 18 seconds in the 2.3 build on the tested Mac. Set the GUI's startup/readiness timeout to at least 60 seconds where that option exists. If a GUI enforces a shorter timeout, first test Standard and consult that GUI's engine settings; the engine's own readyok is not immediate in Accurate.
 
 With **Leela Head = Product**, the additional search runs only in Classical when the side to move has a FIDE-equivalent rating of 2400 or higher. At 2399, or in Rapid, Blitz and Bullet, the head is off. **On** and **Off** override the product rule. Lichess Bullet uses the Lichess Blitz conversion table. Temperature controls sampling in Human mode.
 
